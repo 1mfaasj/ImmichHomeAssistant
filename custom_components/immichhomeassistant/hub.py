@@ -132,11 +132,16 @@ class ImmichHomeAssistantHub:
     # ------------------------------------------------------------------ zoeken
 
     async def search_images(self, filters: dict[str, Any]) -> list[dict[str, Any]]:
-        """Doorzoek alle pagina's van /api/search/metadata naar foto's."""
+        """Doorzoek alle pagina's van /api/search/metadata naar foto's.
+
+        `filters` gebruikt het `filter`-object van Immich (sinds 3.2, verplicht
+        richting v5), bijv. {"isFavorite": {"eq": True}}. Pagineren gaat via
+        `cursor`/`nextCursor`; `page`/`nextPage` is verouderd.
+        """
         items: list[dict[str, Any]] = []
-        page: int | None = 1
+        cursor: str | None = None
         pages = 0
-        while page is not None:
+        while True:
             pages += 1
             if pages > MAX_SEARCH_PAGES:
                 _LOGGER.warning(
@@ -145,14 +150,14 @@ class ImmichHomeAssistantHub:
                     len(items),
                 )
                 break
-            body = {
-                "page": page,
+            body: dict[str, Any] = {
                 "size": SEARCH_PAGE_SIZE,
-                "type": "IMAGE",
                 "withExif": True,
                 "withPeople": True,
-                **filters,
+                "filter": {"type": {"eq": "IMAGE"}, **filters},
             }
+            if cursor:
+                body["cursor"] = cursor
             result = await self._request_json("POST", "api/search/metadata", json=body)
             if not isinstance(result, dict):
                 raise ApiError("Onverwachte zoekresponse")
@@ -164,22 +169,21 @@ class ImmichHomeAssistantHub:
                 for item in assets.get("items", [])
                 if isinstance(item, dict) and item.get("type") == "IMAGE"
             )
-            next_page = assets.get("nextPage")
-            try:
-                page = int(next_page) if next_page else None
-            except (TypeError, ValueError):
-                page = None
+            next_cursor = assets.get("nextCursor")
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
+                break
+            cursor = next_cursor
         return items
 
     async def list_favorite_images(self) -> list[dict[str, Any]]:
-        return await self.search_images({"isFavorite": True})
+        return await self.search_images({"isFavorite": {"eq": True}})
 
     async def list_tagged_images(
         self, tag_id: str, *, favorites_only: bool = False
     ) -> list[dict[str, Any]]:
-        filters: dict[str, Any] = {"tagIds": [tag_id]}
+        filters: dict[str, Any] = {"tagIds": {"all": [tag_id]}}
         if favorites_only:
-            filters["isFavorite"] = True
+            filters["isFavorite"] = {"eq": True}
         return await self.search_images(filters)
 
     async def list_tags(self) -> list[dict[str, Any]]:
@@ -202,9 +206,9 @@ class ImmichHomeAssistantHub:
         Sinds Immich 3 geeft GET /api/albums/{id} geen assets meer terug; zoeken
         met albumIds wel (en dan meteen met EXIF en personen).
         """
-        filters: dict[str, Any] = {"albumIds": [album_id]}
+        filters: dict[str, Any] = {"albumIds": {"any": [album_id]}}
         if tag_id:
-            filters["tagIds"] = [tag_id]
+            filters["tagIds"] = {"all": [tag_id]}
         return await self.search_images(filters)
 
     async def list_images_taken_between(
@@ -213,8 +217,10 @@ class ImmichHomeAssistantHub:
         """Foto's met een opnametijd in [after, before)."""
         return await self.search_images(
             {
-                "takenAfter": after.astimezone(UTC).isoformat(),
-                "takenBefore": before.astimezone(UTC).isoformat(),
+                "takenAt": {
+                    "gte": after.astimezone(UTC).isoformat(),
+                    "lt": before.astimezone(UTC).isoformat(),
+                }
             }
         )
 

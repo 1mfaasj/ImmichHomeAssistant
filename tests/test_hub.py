@@ -20,8 +20,8 @@ async def test_search_follows_all_pages(
 ) -> None:
     pages = iter(
         [
-            {"assets": {"items": [make_asset("a"), make_asset("b")], "nextPage": "2"}},
-            {"assets": {"items": [make_asset("c")], "nextPage": None}},
+            {"assets": {"items": [make_asset("a"), make_asset("b")], "nextCursor": "c2"}},
+            {"assets": {"items": [make_asset("c")], "nextCursor": None}},
         ]
     )
 
@@ -40,9 +40,10 @@ async def test_search_follows_all_pages(
     assert [a["id"] for a in assets] == ["a", "b", "c"]
     assert aioclient_mock.call_count == 2
     first_body = aioclient_mock.mock_calls[0][2]
-    assert first_body["isFavorite"] is True
-    assert first_body["page"] == 1
-    assert aioclient_mock.mock_calls[1][2]["page"] == 2
+    assert first_body["filter"]["isFavorite"] == {"eq": True}
+    assert first_body["filter"]["type"] == {"eq": "IMAGE"}
+    assert "cursor" not in first_body and "page" not in first_body
+    assert aioclient_mock.mock_calls[1][2]["cursor"] == "c2"
 
 
 async def test_auth_error(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
@@ -84,13 +85,14 @@ async def test_album_images_use_search(
 ) -> None:
     aioclient_mock.post(
         f"{HOST}/api/search/metadata",
-        json={"assets": {"items": [make_asset("a")], "nextPage": None}},
+        json={"assets": {"items": [make_asset("a")], "nextCursor": None}},
     )
     hub = ImmichHomeAssistantHub(hass, HOST, "key")
     assets = await hub.list_album_images("album-1", tag_id="t1")
     assert [a["id"] for a in assets] == ["a"]
     body = aioclient_mock.mock_calls[0][2]
-    assert body["albumIds"] == ["album-1"] and body["tagIds"] == ["t1"]
+    assert body["filter"]["albumIds"] == {"any": ["album-1"]}
+    assert body["filter"]["tagIds"] == {"all": ["t1"]}
 
 
 async def test_retry_on_server_error(

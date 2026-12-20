@@ -35,7 +35,8 @@ A Home Assistant custom integration that shows rotating photos from your
    Create the key in Immich under **Account settings → API keys**. It needs
    read access to assets, albums and tags.
 
-Only one Immich server can be configured.
+Only one Immich server can be configured. Requires Immich 3.2 or newer (search
+uses the `filter` object and cursor pagination; tested with Immich 4.0).
 
 ## Options
 
